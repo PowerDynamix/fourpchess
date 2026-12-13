@@ -1,36 +1,87 @@
 package ui
 
 import (
-	"fmt"
 	"runtime"
+	"time"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 
+	"fourpchess/internal/bot"
 	"fourpchess/internal/game"
 )
 
 const (
-	defaultWidth  int32 = 1080
-	defaultHeight int32 = 1080
+	defaultWidth  int32 = 1280
+	defaultHeight int32 = 960
 	windowTitle         = "Four Player Chess"
 )
+
+type screenState uint8
+
+const (
+	screenLobby screenState = iota
+	screenPlay
+	screenAnalysis
+)
+
+type moveAnim struct {
+	active   bool
+	piece    game.Piece
+	from     game.Coord
+	to       game.Coord
+	elapsed  float32
+	duration float32
+}
+
+type boardArrow struct {
+	from game.Coord
+	to   game.Coord
+}
 
 // App manages the Raylib window, input loop, and rendering for the game.
 type App struct {
 	width  int32
 	height int32
-	game   *game.Game
+
+	screen    screenState
+	lobby     LobbyConfig
+	sprites   PieceSprites
+	sounds    Sounds
+	boardView game.Player
+
+	session *game.Session
+	bots    [game.PlayerCount]bot.Bot
+
+	analysis analysisState
+	tutorial tutorialState
+
+	hasSelection   bool
+	selectedSq     game.Coord
+	legalFromSel   []game.Move
+	dragging       bool
+	promoPending   bool
+	promoFrom      game.Coord
+	promoTo        game.Coord
+	botThinkTimer  float32
+	anim           moveAnim
+	lowTimeWarned  [game.PlayerCount]bool
+	markedSquares  map[game.Coord]bool
+	arrows         []boardArrow
+	rightDragging  bool
+	rightStartSq   game.Coord
+	statusMsg      string
+	statusMsgTimer float32
 }
 
-// NewApp creates a new desktop UI application instance.
+// NewApp creates a new desktop UI application instance starting in the lobby.
 func NewApp(g *game.Game) *App {
-	if g == nil {
-		g = game.NewGame(game.ModeFFA)
-	}
+	_ = g
+	_ = bot.RegisterCheckpoint("trained-latest", "models/latest.json")
 	return &App{
 		width:  defaultWidth,
 		height: defaultHeight,
-		game:   g,
+		screen: screenLobby,
+		lobby:  defaultLobbyConfig(),
 	}
 }
 
@@ -41,63 +92,67 @@ func (a *App) Run() {
 
 	rl.InitWindow(a.width, a.height, windowTitle)
 	defer rl.CloseWindow()
+
+	rl.InitAudioDevice()
+	defer rl.CloseAudioDevice()
+
+	a.sprites.Load()
+	a.sounds.Load()
 	defer a.Unload()
 
 	rl.SetTargetFPS(60)
 
 	for !rl.WindowShouldClose() {
 		dt := rl.GetFrameTime()
-		a.Update(dt)
-		a.Draw()
-	}
-}
-
-// Update advances frame-rate-independent UI state.
-func (a *App) Update(dt float32) {
-	_ = dt
-}
-
-// Draw renders the current frame between BeginDrawing and EndDrawing.
-func (a *App) Draw() {
-	rl.BeginDrawing()
-	defer rl.EndDrawing()
-
-	rl.ClearBackground(rl.Color{R: 30, G: 32, B: 38, A: 255})
-	a.drawBoardPreview()
-	rl.DrawText(
-		fmt.Sprintf("Four Player Chess | Mode: %s | Turn: %s", a.game.Mode, a.game.Turn),
-		24, 20, 22, rl.RayWhite,
-	)
-}
-
-func (a *App) drawBoardPreview() {
-	const margin int32 = 80
-	boardPx := a.height - margin*2
-	if a.width-margin*2 < boardPx {
-		boardPx = a.width - margin*2
-	}
-	cell := boardPx / game.BoardSize
-	startX := (a.width - cell*game.BoardSize) / 2
-	startY := (a.height - cell*game.BoardSize) / 2
-
-	light := rl.Color{R: 238, G: 238, B: 210, A: 255}
-	dark := rl.Color{R: 118, G: 150, B: 86, A: 255}
-
-	for row := 0; row < game.BoardSize; row++ {
-		for col := 0; col < game.BoardSize; col++ {
-			if !game.IsValidSquare(row, col) {
-				continue
-			}
-			c := light
-			if (row+col)%2 == 1 {
-				c = dark
-			}
-			x := startX + int32(col)*cell
-			y := startY + int32(row)*cell
-			rl.DrawRectangle(x, y, cell, cell, c)
+		if a.screen != screenAnalysis && !a.tutorial.open && rl.IsKeyPressed(rl.KeyF1) {
+			a.openTutorial()
+		}
+		if a.tutorial.open {
+			a.updateAndDrawTutorial()
+		} else if a.screen == screenLobby {
+			a.updateAndDrawLobby()
+		} else if a.screen == screenAnalysis {
+			a.updateAndDrawAnalysis()
+		} else {
+			a.updatePlay(dt)
+			a.drawPlay()
 		}
 	}
 }
 
+func (a *App) startMatchFromLobby() {
+	tc := lobbyTimeControls[a.lobby.TimeIndex].Control
+	a.session = game.NewSession(a.lobby.Mode, tc)
+	seedBase := time.Now().UnixNano()
+	for p := game.Player(0); p < game.PlayerCount; p++ {
+		if a.lobby.Seats[p].Kind == bot.SeatBot {
+			b, err := bot.Create(a.lobby.Seats[p].BotID, seedBase+int64(p)*101)
+			if err != nil {
+				b = bot.NewRandomBot(seedBase + int64(p)*101)
+			}
+			a.bots[p] = b
+		} else {
+			a.bots[p] = nil
+		}
+	}
+	a.hasSelection = false
+	a.legalFromSel = nil
+	a.dragging = false
+	a.promoPending = false
+	a.botThinkTimer = 0
+	a.anim = moveAnim{}
+	a.lowTimeWarned = [game.PlayerCount]bool{}
+	a.markedSquares = make(map[game.Coord]bool)
+	a.arrows = nil
+	a.rightDragging = false
+	a.statusMsg = ""
+	a.statusMsgTimer = 0
+	a.screen = screenPlay
+	a.sounds.Play(sndGameStart)
+}
+
 // Unload releases any GPU/audio resources loaded by the UI.
-func (a *App) Unload() {}
+func (a *App) Unload() {
+	a.sprites.Unload()
+	a.sounds.Unload()
+}

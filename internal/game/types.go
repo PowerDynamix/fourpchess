@@ -74,13 +74,33 @@ const (
 
 // Piece represents a piece on the board owned by a player.
 type Piece struct {
-	Type  PieceType
-	Owner Player
+	Type     PieceType
+	Owner    Player
+	Promoted bool
 }
 
 // IsEmpty reports whether the square has no piece.
 func (pc Piece) IsEmpty() bool {
 	return pc.Type == Empty
+}
+
+// PointValue returns the FFA capture point value of the piece.
+func (pc Piece) PointValue() int {
+	if pc.Promoted {
+		return 1
+	}
+	switch pc.Type {
+	case Pawn:
+		return 1
+	case Knight:
+		return 3
+	case Bishop, Rook:
+		return 5
+	case Queen:
+		return 9
+	default:
+		return 0
+	}
 }
 
 // Coord represents a 0-indexed (Row, Col) square on the 14x14 grid.
@@ -95,3 +115,13 @@ type Move struct {
 	To        Coord     `json:"to"`
 	Promotion PieceType `json:"promotion,omitempty"`
 }
+
+// EnPassantTarget records a square vulnerable to en passant capture.
+type EnPassantTarget struct {
+	Target SquareCoord
+	PawnSq SquareCoord
+	Victim Player
+}
+
+// SquareCoord is an alias-free alias for Coord used in internal state.
+type SquareCoord = Coord

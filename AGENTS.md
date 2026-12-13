@@ -1,10 +1,10 @@
 # AGENTS.md
 
 ## Project Overview
-- **Purpose:** [1–2 sentence summary of the game or interactive desktop app]
-- **Tech Stack:** Go ([version, e.g., 1.23+]), `://github.com`
+- **Purpose:** Desktop 4-player chess game (FFA and 2v2 Teams) with flexible local hotseat multiplayer and pure-Go trainable bots.
+- **Tech Stack:** Go (`1.27+`), [`raylib-go`](https://github.com/gen2brain/raylib-go)
 - **Target Platform:** Desktop only (Linux / macOS / Windows)
-- **Entrypoint:** `main.go` in the project root
+- **Entrypoint:** `main.go` (GUI) and `cmd/train`, `cmd/arena` (headless CLIs)
 
 ## Dev Environment & Setup
 - **CGo Requirement:** `raylib-go` requires CGo and native system OpenGL/windowing libraries. Keep `CGO_ENABLED=1` active (never run builds or tests with `CGO_ENABLED=0`).
@@ -22,7 +22,7 @@
 - **Verification rule:** Always run `gofmt`, `go vet`, `go build`, and `go test` before finishing a task.
 
 ## Code Style & Raylib Conventions
-- **Architecture:** [TBD — e.g., flat root packages or `internal/` packages; keep game state/logic decoupled from `rl.*` rendering calls]
+- **Architecture:** `internal/game`, `internal/bot`, and `internal/storage` hold pure simulation/training/replay logic decoupled from `rl.*` rendering calls; `internal/ui` owns all Raylib windowing, rendering, and audio.
 - **Main Loop & Threading:** Raylib/OpenGL calls must run on the main OS thread (`runtime.LockOSThread()` if spawning goroutines). Never block the main loop from reaching `rl.WindowShouldClose()`.
 - **Frame-Rate Independence:** Scale all movement, timers, and physics by `rl.GetFrameTime()` (`dt`). Do not tie game speed to frame rate.
 - **Resource Lifecycle:** Pair every `rl.LoadTexture`, `rl.LoadSound`, `rl.LoadFont`, or `rl.LoadShader` with a matching `rl.Unload*` call before `rl.CloseWindow()`.
