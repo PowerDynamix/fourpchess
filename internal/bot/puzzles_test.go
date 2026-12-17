@@ -26,12 +26,12 @@ func TestBuiltinPuzzlesValidAndSolvable(t *testing.T) {
 }
 
 func TestLoadPuzzlesFromTrainingReplays(t *testing.T) {
-	puzzles, err := LoadPuzzlesFromDir("../../replays/chess.com", DefaultTier1Model(), 6, nil)
+	puzzles, err := LoadPuzzlesFromDir("../storage/testdata/chesscom", DefaultTier1Model(), 6, nil)
 	if err != nil {
 		t.Fatalf("LoadPuzzlesFromDir failed: %v", err)
 	}
 	if len(puzzles) == 0 {
-		t.Fatal("expected at least 1 puzzle extracted from replays/chess.com")
+		t.Fatal("expected at least one puzzle extracted from the replay fixture")
 	}
 	for _, pz := range puzzles {
 		cp := pz.Position.Clone()

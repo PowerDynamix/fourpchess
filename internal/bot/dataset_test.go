@@ -78,39 +78,41 @@ func TestBuildDatasetAndLoadDir(t *testing.T) {
 
 func TestLoadDatasetFromDirRecursesAndDeduplicates(t *testing.T) {
 	dir := t.TempDir()
-	// Copy two real Chess.com PGN4 files and create a synthetic archive JSON duplicating one of them.
-	pgn1, err := storage.LoadPGN4File("../../replays/chess.com/FFA93904045.pgn4")
+	fixture, err := os.ReadFile("../storage/testdata/chesscom/ffa.pgn4")
 	if err != nil {
-		t.Fatalf("load fixture 1: %v", err)
+		t.Fatal(err)
 	}
-	pgn2, err := storage.LoadPGN4File("../../replays/chess.com/FFA92440099.pgn4")
+	rec, err := storage.ParsePGN4(string(fixture))
 	if err != nil {
-		t.Fatalf("load fixture 2: %v", err)
+		t.Fatal(err)
 	}
 	// Verify Chess.com usernames are treated as human seats (while "bot:..." is not).
-	if !isHumanSeat(pgn1.Seats[game.Green]) || isHumanSeat("bot:greedy") {
-		t.Fatalf("unexpected isHumanSeat classification for %q", pgn1.Seats[game.Green])
+	if !isHumanSeat(rec.Seats[game.Green]) || isHumanSeat("bot:greedy") {
+		t.Fatalf("unexpected isHumanSeat classification for %q", rec.Seats[game.Green])
 	}
 
-	ds, err := BuildDatasetFromRecords([]storage.GameRecord{pgn1, pgn2, pgn1}, DefaultDatasetOptions())
+	ds, err := BuildDatasetFromRecords([]storage.GameRecord{rec, rec}, DefaultDatasetOptions())
 	if err != nil {
 		t.Fatalf("BuildDatasetFromRecords failed: %v", err)
 	}
-	if ds.NumGames != 3 {
-		t.Fatalf("expected 3 games from direct BuildDatasetFromRecords, got %d", ds.NumGames)
+	if ds.NumGames != 2 {
+		t.Fatalf("expected 2 games from direct BuildDatasetFromRecords, got %d", ds.NumGames)
 	}
 
-	// Verify subdirectory walking & duplicate suppression in LoadDatasetFromDir.
+	// Scan both formats across different directories and count the game once.
 	subDir := filepath.Join(dir, "nested")
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll failed: %v", err)
 	}
-	recCopy := pgn1
-	if err := storage.SaveGameRecordFile(filepath.Join(dir, "dup.json"), recCopy); err != nil {
+	if err := storage.SaveGameRecordFile(filepath.Join(subDir, "game.json"), rec); err != nil {
 		t.Fatalf("SaveGameRecordFile failed: %v", err)
 	}
-	if err := storage.SaveGameRecordFile(filepath.Join(subDir, "nested.json"), recCopy); err != nil {
-		t.Fatalf("SaveGameRecordFile nested failed: %v", err)
+	nestedDS, err := LoadDatasetFromDir(dir, DefaultDatasetOptions())
+	if err != nil || nestedDS.NumGames != 1 {
+		t.Fatalf("expected one game from the nested directory, got %+v (%v)", nestedDS, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "game.pgn4"), fixture, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	dirDS, err := LoadDatasetFromDir(dir, DefaultDatasetOptions())
 	if err != nil {

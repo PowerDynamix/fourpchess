@@ -8,9 +8,9 @@ import (
 )
 
 func TestOpeningBookAggregatesStats(t *testing.T) {
-	ob := BuildOpeningBookFromDirs([]string{"../../replays/chess.com"}, 8)
-	if ob.GamesIndexed == 0 {
-		t.Fatal("expected at least 1 indexed game from replays/chess.com")
+	ob := BuildOpeningBookFromDirs([]string{"../storage/testdata/chesscom"}, 8)
+	if ob.GamesIndexed != 1 {
+		t.Fatalf("expected one indexed fixture, got %d", ob.GamesIndexed)
 	}
 	start := game.NewGame(game.ModeFFA)
 	stats := ob.Lookup(start)

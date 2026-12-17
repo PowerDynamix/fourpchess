@@ -105,59 +105,9 @@ func TestRecordFromSessionExportAndReplay(t *testing.T) {
 }
 
 func TestParseChessComPGN4RealGame(t *testing.T) {
-	pgn4 := `[GameNr "93904045"]
-[TimeControl "1+7"]
-[Variant "FFA"]
-[RuleVariants "DeadKingWalking EnPassant PromoteTo=D"]
-[StartFen4 "4PC"]
-[Red "NlK035"]
-[RedElo "1592"]
-[Blue "Golias64"]
-[BlueElo "1729"]
-[Yellow "Asher1118"]
-[YellowElo "1500"]
-[Green "UsagiUsuario"]
-[GreenElo "1646"]
-[Result "NlK035: 50 - Golias64: 50 - Asher1118: 10 - UsagiUsuario: 54"]
-[Termination "(Red +20)"]
-
-1. h2-h4 { date=2025-12-23T02:14:34.843Z clock=63066 }  .. b10-c10 { date=2025-12-23T02:14:37.059Z clock=64784 }  .. h13-h11 { date=2025-12-23T02:14:37.148Z clock=66990 }  .. m5-l5 { date=2025-12-23T02:14:39.345Z clock=64853 } 
-2. Nj1-i3 .. Ba9-b10 .. Ne14-f12 .. Bn6-m5
-3. g2-g3 .. Na5-c6 .. Nj14-i12 .. m10-l10
-4. f2-f4 .. b7-d7 .. g13-g11 .. Bn9-m10
-5. j2-j3 .. Ba6-b7 .. Bf14-j10 .. Nn10-l9
-6. d2-d4 .. O-O .. Bj10xd4 .. Bm5xBi1
-7. e2-e3 .. d7-e7 .. Bd4-j10 .. Bi1-j2
-8. Rk1-j1 .. b9-d9 .. Nf12-g10 .. Nl9xBj10
-9. Rj1xBj2 .. b8-d8 .. Ni12xNj10 .. Bm10xRd1
-10. k2-k4 .. e7-f7 .. O-O .. Bd1-j7
-11. Ni3-j5 .. f7-g7 .. f13-f11 .. l5xk4
-12. j3xk4 .. g7-h7=D .. Qh14-g14 .. m6-k6
-13. Nj5-k7 .. Qh7-c7 .. d13-d11 .. Qn7xk4
-14. Rj2xBj7 .. Qc7xRj7 .. d11xc10 .. k6xQj7
-15. Nk7-j5 .. b11xc10 .. Bi14-g12 .. Qk4-k1+
-16. Kh1-h2 .. Bb7-c8 .. Rk14-h14 .. Qk1-k5+
-17. i2-i3 .. Bc8-b9 .. Ng10-e11 .. Qk5xNe11
-18. h4-h5 .. d8-e8 .. Rf14-f12 .. Qe11-j6
-19. g3-g4 .. c10-d10 .. Nj10-k8 .. Qj6xNe1
-20. h5-h6 .. Bb9xQg14 .. Rh14xBg14 .. Nn5-l6
-21. h6-h7 .. Qa8xRg14+ .. Ke14-d13 .. Nl6xNj5
-22. h7-h8=D .. Qg14-d11+ .. Kd13-e14 .. Qe1-d2+
-23. Kh2-i1 .. Bb10-c9 .. e13-e12 .. m4-k4
-24. Qh8xNk8 .. Qd11-a8 .. Bg12-h13 .. O-O
-25. Qk8xk13 .. d10-e10 .. Rf12-g12 .. Nj5xi3
-26. Qg1xNi3 .. Bc9xQi3 .. Rg12-k12 .. k4-j4
-27. Qk13xj13 .. Bi3-c9 .. Rk12-k13 .. Qd2-e1
-28. Qj13xRk13 .. Nc6-d8 .. g11-g10 .. Qe1xBf1+
-29. Ki1-j2 .. e8-f8 .. h11-h10 .. j4-i4
-30. Qk13-j14+ .. Qa8xe12+# .. Rn4-j4+
-31. Kj2-i3 .. Qe12-a8 .. Rn9-n5
-32. Ki3xRj4 .. Nd8-c6 .. Qf1xb5+#
-33. Qj14xj7 .. R`
-
-	rec, err := ParsePGN4(pgn4)
+	rec, err := LoadPGN4File("testdata/chesscom/ffa.pgn4")
 	if err != nil {
-		t.Fatalf("ParsePGN4(93904045) failed: %v", err)
+		t.Fatalf("LoadPGN4File(ffa.pgn4) failed: %v", err)
 	}
 	if len(rec.Moves) != 127 {
 		t.Fatalf("expected 127 plies, got %d", len(rec.Moves))
@@ -171,9 +121,12 @@ func TestParseChessComPGN4RealGame(t *testing.T) {
 	}
 }
 
-func TestParseAllChessComPGN4Files(t *testing.T) {
+func TestParseLocalChessComPGN4Corpus(t *testing.T) {
 	dir := "../../replays/chess.com"
 	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		t.Skip("local Chess.com replay corpus is absent")
+	}
 	if err != nil {
 		t.Fatalf("ReadDir(%s) failed: %v", dir, err)
 	}
