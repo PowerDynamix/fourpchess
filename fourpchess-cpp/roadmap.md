@@ -91,7 +91,7 @@ Source [analysis UI](../internal/ui/analysis.go), [review engine](../internal/bo
 - [ ] Port Puzzle Rush with its three-minute timer, three-strike limit, score, and persisted best score.
 - [ ] Port local `stats.json` and the Stats screen. Preserve match history and win/loss/draw totals, FFA and Teams breakdowns, Elo changes and history, review accuracy, puzzle history and streaks, bounded recent lists, and reset confirmation.
 - [ ] Port the `cmd/mcp` stdio JSON-RPC interface for replay review. Preserve initialization, tool discovery and calls, and the `parse_and_analyze_game`, `get_position_context`, `save_llm_review`, and `get_review_schema` contracts. Verify a review saved through MCP can be opened in the desktop Analysis screen.
-- [ ] Verify archive JSON produced by the existing [browser replay collector](../chesscomfetchreplays.js) still feeds replay import and training. The collector runs in the browser and can continue to supply the same archive format.
+- [ ] Verify that existing Chess.com archive JSON files can be imported and used for training.
 
 ## 7. LAN and direct-IP multiplayer
 
