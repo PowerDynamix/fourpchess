@@ -271,12 +271,13 @@ func (g *Game) canCapture(mover Player, target Piece) bool {
 	if target.IsEmpty() {
 		return false
 	}
-	if target.Owner == mover {
-		return g.AllowResignedSelfCapture && g.Resigned[mover] && target.Type != King
+	// Gray (dead/eliminated or resigned non-king) pieces can be captured by any piece,
+	// including their own resigned zombie king.
+	if g.Eliminated[target.Owner] || (g.Resigned[target.Owner] && target.Type != King) {
+		return true
 	}
-	// Dead pieces of an eliminated or resigned player can be captured by opponents.
-	if g.Eliminated[target.Owner] || g.Resigned[target.Owner] {
-		return !g.AreAllies(mover, target.Owner)
+	if target.Owner == mover {
+		return false
 	}
 	return !g.AreAllies(mover, target.Owner)
 }
@@ -434,6 +435,7 @@ func (g *Game) MakeMove(mv Move) error {
 	capturedPoints := g.applyMoveUnchecked(mover, mv)
 	if g.Mode == ModeFFA && capturedPoints > 0 {
 		g.Scores[mover] += capturedPoints
+		g.ScoreBreakdown[mover].Captures += capturedPoints
 	}
 	g.Ply++
 	if movedPiece.Type == Pawn || isCapture {
@@ -457,9 +459,39 @@ func (g *Game) MakeMove(mv Move) error {
 			return nil
 		}
 		g.Scores[mover] += CheckmateBonus
+		g.ScoreBreakdown[mover].Checkmate += CheckmateBonus
 		if g.ActivePlayerCount() <= 1 {
 			g.finishFFAGame()
 			return nil
+		}
+	}
+
+	// In FFA, checkmate is evaluated immediately on the move that delivers it,
+	// regardless of whether an intervening player could capture the checking piece.
+	if g.Mode == ModeFFA && !g.GameOver {
+		for opp := Player(0); opp < PlayerCount; opp++ {
+			if opp == mover || g.Eliminated[opp] {
+				continue
+			}
+			if g.InCheck(opp) && len(g.LegalMovesFor(opp)) == 0 {
+				attackers := g.KingAttackers(opp)
+				g.Eliminated[opp] = true
+				g.EnPassant[opp] = nil
+				if len(attackers) > 0 {
+					share := CheckmateBonus / len(attackers)
+					for _, att := range attackers {
+						g.Scores[att] += share
+						g.ScoreBreakdown[att].Checkmate += share
+					}
+				} else {
+					g.Scores[mover] += CheckmateBonus
+					g.ScoreBreakdown[mover].Checkmate += CheckmateBonus
+				}
+				if g.ActivePlayerCount() <= 1 {
+					g.finishFFAGame()
+					return nil
+				}
+			}
 		}
 	}
 
@@ -608,12 +640,15 @@ func (g *Game) advanceTurnAndCheckEnd(lastMover Player) {
 				share := CheckmateBonus / len(attackers)
 				for _, att := range attackers {
 					g.Scores[att] += share
+					g.ScoreBreakdown[att].Checkmate += share
 				}
 			} else {
 				g.Scores[lastMover] += CheckmateBonus
+				g.ScoreBreakdown[lastMover].Checkmate += CheckmateBonus
 			}
 		} else {
 			g.Scores[lastMover] += StalemateBonus
+			g.ScoreBreakdown[lastMover].Stalemate += StalemateBonus
 		}
 
 		if g.ActivePlayerCount() <= 1 {
@@ -658,6 +693,13 @@ func (g *Game) endByDrawOrPoints() {
 	}
 	g.GameOver = true
 	g.IsDraw = true
+}
+
+// Adjudicate ends an unfinished game using the mode's scoring rules.
+func (g *Game) Adjudicate() {
+	if !g.GameOver {
+		g.endByDrawOrPoints()
+	}
 }
 
 func (g *Game) finishFFAGame() {
@@ -716,6 +758,7 @@ func (g *Game) Resign(p Player) {
 		for q := Player(0); q < PlayerCount; q++ {
 			if !g.Eliminated[q] && !g.Resigned[q] {
 				g.Scores[q] += CheckmateBonus
+				g.ScoreBreakdown[q].Checkmate += CheckmateBonus
 				break
 			}
 		}
@@ -725,12 +768,27 @@ func (g *Game) Resign(p Player) {
 
 	if g.HasInsufficientMaterial() {
 		g.endByDrawOrPoints()
+		return
+	}
+
+	if g.Turn == p && len(g.LegalMovesFor(p)) == 0 {
+		g.Eliminated[p] = true
+		if g.ActivePlayerCount() <= 1 {
+			g.finishFFAGame()
+			return
+		}
+		g.advanceTurnOnly(p)
 	}
 }
 
-// HandleTimeout eliminates player p due to flag/timeout and updates game-over state.
+// HandleTimeout auto-resigns player p on flag/timeout (keeping their random-walking zombie king in FFA),
+// or eliminates p if they are already resigned and stuck.
 func (g *Game) HandleTimeout(p Player) {
 	if g.GameOver || g.Eliminated[p] {
+		return
+	}
+	if !g.Resigned[p] {
+		g.Resign(p)
 		return
 	}
 	g.Eliminated[p] = true
@@ -752,6 +810,7 @@ func (g *Game) HandleTimeout(p Player) {
 			for q := Player(0); q < PlayerCount; q++ {
 				if !g.Eliminated[q] && !g.Resigned[q] {
 					g.Scores[q] += CheckmateBonus
+					g.ScoreBreakdown[q].Checkmate += CheckmateBonus
 					break
 				}
 			}

@@ -81,9 +81,9 @@ func (a *App) drawTutorialSeats(bl boardLayout) {
 	}
 	for _, label := range labels {
 		name := label.seat.String()
-		left := label.x - rl.MeasureText(name, 15)/2
+		left := label.x - measureText(name, 15)/2
 		rl.DrawCircle(left-9, label.y+7, 4, playerColor(label.seat))
-		rl.DrawText(name, left, label.y, 15, rl.RayWhite)
+		drawText(name, left, label.y, 15, rl.RayWhite)
 	}
 }
 
@@ -122,7 +122,7 @@ func (a *App) drawTutorialPractice(bl boardLayout, button, hover, text rl.Color)
 	}
 
 	x, y := int32(bl.startX), int32(bl.startY+bl.cell*game.BoardSize)+34
-	rl.DrawText(message, x, y+9, 17, text)
+	drawText(message, x, y+9, 17, text)
 	if len(s.History) > 0 && drawButton(rl.Rectangle{X: float32(x + 263), Y: float32(y), Width: 129, Height: 36}, "Undo Move", button, hover, rl.RayWhite, 17) {
 		s.Undo()
 		t.selected = true

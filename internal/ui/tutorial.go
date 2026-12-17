@@ -82,7 +82,7 @@ var tutorialLessons = [...]struct {
 			"1. In the lobby, choose Free-for-All and select Untimed under Time Control.",
 			"2. Set Red to Human (Local) and the other three seats to Bot. Click a seat's button to cycle through the available choices.",
 			"3. Select Start Match. Move a red pawn and watch Blue, Yellow, and Green take their turns.",
-			"Undo Move takes back one move, including a bot's move. You can rehearse undoing and retrying your own move in the Make your first move lesson.",
+			"In solo play, Undo My Turn takes you back before your last move, including the bot moves that followed. In hotseat, Undo Move takes back one move.",
 			"Open How to Play or press F1 anytime during the match to pause play while you read.",
 		},
 	},
@@ -151,7 +151,7 @@ func (a *App) updateAndDrawTutorial() {
 	x, y := (a.width-panelW)/2, (a.height-panelH)/2
 	panel := rl.Rectangle{X: float32(x), Y: float32(y), Width: panelW, Height: panelH}
 	rl.DrawRectangleRounded(panel, 0.05, 8, rl.Color{R: 34, G: 38, B: 46, A: 255})
-	rl.DrawText("How to Play", x+30, y+26, 32, rl.RayWhite)
+	drawText("How to Play", x+30, y+26, 32, rl.RayWhite)
 	rl.DrawRectangle(x+30, y+78, panelW-60, 1, rl.Color{R: 65, G: 73, B: 89, A: 255})
 
 	button := rl.Color{R: 49, G: 56, B: 68, A: 255}
@@ -171,7 +171,7 @@ func (a *App) updateAndDrawTutorial() {
 	navY := y + 102
 	for page, lesson := range tutorialLessons {
 		if tutorialPage(page) == tutorialPieces {
-			rl.DrawText("Reference", x+32, navY+5, 15, muted)
+			drawText("Reference", x+32, navY+5, 15, muted)
 			navY += 28
 		}
 		bg := button
@@ -185,7 +185,7 @@ func (a *App) updateAndDrawTutorial() {
 	}
 
 	contentX := x + 276
-	rl.DrawText(tutorialLessons[t.page].title, contentX, y+104, 30, rl.RayWhite)
+	drawText(tutorialLessons[t.page].title, contentX, y+104, 30, rl.RayWhite)
 	bodyWidth := int32(700)
 	if t.page <= tutorialTeams {
 		bodyWidth = 354
@@ -209,7 +209,7 @@ func (a *App) updateAndDrawTutorial() {
 		a.drawTutorialCaptures(diagram, muted)
 	}
 	if a.screen == screenPlay {
-		rl.DrawText("Match paused", x+30, y+654, 16, muted)
+		drawText("Match paused", x+30, y+654, 16, muted)
 	}
 }
 
@@ -220,14 +220,14 @@ func drawTutorialParagraph(paragraph string, x, y, width int32, color rl.Color) 
 		candidate := word
 		if line != "" {
 			candidate = line + " " + word
-			if rl.MeasureText(candidate, fontSize) > width {
-				rl.DrawText(line, x, y, fontSize, color)
+			if measureText(candidate, fontSize) > width {
+				drawText(line, x, y, fontSize, color)
 				y += lineHeight
 				candidate = word
 			}
 		}
 		line = candidate
 	}
-	rl.DrawText(line, x, y, fontSize, color)
+	drawText(line, x, y, fontSize, color)
 	return y + lineHeight
 }

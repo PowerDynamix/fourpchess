@@ -1,5 +1,10 @@
 package game
 
+import (
+	"fmt"
+	"strings"
+)
+
 const (
 	// BoardSize is the full grid dimension (14x14) before masking the 3x3 corners.
 	BoardSize = 14
@@ -30,15 +35,23 @@ func IsValidSquare(row, col int) bool {
 	return true
 }
 
+// ScoreBreakdown tracks how a player earned their points.
+type ScoreBreakdown struct {
+	Captures  int `json:"captures,omitempty"`
+	Checkmate int `json:"checkmate,omitempty"`
+	Stalemate int `json:"stalemate,omitempty"`
+}
+
 // Game holds the pure simulation state decoupled from rendering.
 type Game struct {
-	Mode       Mode
-	Turn       Player
-	Ply        int
-	Board      [BoardSize][BoardSize]Piece
-	Scores     [PlayerCount]int
-	Eliminated [PlayerCount]bool
-	Resigned   [PlayerCount]bool
+	Mode           Mode
+	Turn           Player
+	Ply            int
+	Board          [BoardSize][BoardSize]Piece
+	Scores         [PlayerCount]int
+	ScoreBreakdown [PlayerCount]ScoreBreakdown
+	Eliminated     [PlayerCount]bool
+	Resigned       [PlayerCount]bool
 
 	// Castling tracks [player][0=kingside, 1=queenside] availability.
 	Castling [PlayerCount][2]bool
@@ -165,6 +178,22 @@ func (g *Game) AreAllies(a, b Player) bool {
 		return a.TeamMate() == b
 	}
 	return false
+}
+
+// FormatScoreBreakdown returns a compact summary of how player p earned points (e.g. "Cap:9 Mate:20").
+func (g *Game) FormatScoreBreakdown(p Player) string {
+	b := g.ScoreBreakdown[p]
+	var parts []string
+	if b.Captures > 0 {
+		parts = append(parts, fmt.Sprintf("Cap:%d", b.Captures))
+	}
+	if b.Checkmate > 0 {
+		parts = append(parts, fmt.Sprintf("Mate:%d", b.Checkmate))
+	}
+	if b.Stalemate > 0 {
+		parts = append(parts, fmt.Sprintf("Stl:%d", b.Stalemate))
+	}
+	return strings.Join(parts, " ")
 }
 
 // IsGray reports whether a player's pieces should be rendered grayed out (eliminated or resigned).

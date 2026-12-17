@@ -42,6 +42,8 @@ func TrainOnDataset(m *ModelWeights, ds *Dataset, opts TrainOptions) TrainMetric
 		opts.LearningRate = 0.01
 	}
 
+	m.EnsureMLPInitialized(42)
+
 	metrics := TrainMetrics{
 		SamplesProcessed: len(ds.Samples) * opts.Epochs,
 		InitialValueMSE:  computeValueMSE(m, ds),
@@ -59,42 +61,71 @@ func TrainOnDataset(m *ModelWeights, ds *Dataset, opts TrainOptions) TrainMetric
 		rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
 		for _, idx := range order {
 			s := ds.Samples[idx]
-			// 1. Value head update: L = 0.5 * weight * (tanh(w·x) - target)^2
-			sum := 0.0
-			for i := 0; i < PositionFeatureDim && i < len(s.PositionFeatures); i++ {
-				sum += m.ValueWeights[i] * s.PositionFeatures[i]
-			}
-			pred := math.Tanh(sum)
-			err := pred - s.OutcomeValue
-			gradScale := opts.LearningRate * s.Weight * err * (1.0 - pred*pred)
+			// 1. Value head update: L = 0.5 * weight * (tanh(raw) - target)^2
+			raw, vh := m.valueRawAndHidden(s.PositionFeatures)
+			pred := math.Tanh(raw)
+			dRaw := clampGrad(s.Weight * (pred - s.OutcomeValue) * (1.0 - pred*pred))
+			vLR := opts.LearningRate
+			vMlpLR := opts.LearningRate / float64(ValueHiddenDim)
 
 			for i := 0; i < PositionFeatureDim && i < len(s.PositionFeatures); i++ {
 				w := m.ValueWeights[i]
 				w -= anchorPull * (w - prior.ValueWeights[i])
-				m.ValueWeights[i] = w - gradScale*s.PositionFeatures[i]
+				m.ValueWeights[i] = w - vLR*dRaw*s.PositionFeatures[i]
+			}
+			m.ValueB2 = m.ValueB2*(1.0-opts.L2Decay) - vMlpLR*dRaw
+			for k := 0; k < ValueHiddenDim; k++ {
+				w2 := m.ValueW2[k]
+				dAct := dRaw * w2 * (1.0 - vh[k]*vh[k])
+				m.ValueW2[k] = w2*(1.0-opts.L2Decay) - vMlpLR*dRaw*vh[k]
+				m.ValueB1[k] = m.ValueB1[k]*(1.0-opts.L2Decay) - vMlpLR*dAct
+				for i := 0; i < PositionFeatureDim && i < len(s.PositionFeatures); i++ {
+					m.ValueW1[k][i] = m.ValueW1[k][i]*(1.0-opts.L2Decay) - vMlpLR*dAct*s.PositionFeatures[i]
+				}
 			}
 
 			// 2. Policy head update: contrastive softmax cross-entropy over legal moves
 			if len(s.CandidateFeatures) > 1 && s.PlayedIndex >= 0 && s.PlayedIndex < len(s.CandidateFeatures) {
-				probs := candidateProbs(m, s.CandidateFeatures)
+				probs, hiddens := candidateProbsAndHiddens(m, s.CandidateFeatures)
 				advantage := 0.5 + 0.5*s.OutcomeValue // in [0, 1]
 				if s.IsHuman && advantage < 0.65 {
 					advantage = 0.65
 				}
 				pLR := opts.LearningRate * s.Weight * advantage
 
-				var grad [MoveFeatureDim]float64
-				for idx, cf := range s.CandidateFeatures {
-					coeff := probs[idx]
-					if idx == s.PlayedIndex {
+				var gradSkip [MoveFeatureDim]float64
+				var gradW2 [PolicyHiddenDim]float64
+				var gradB1 [PolicyHiddenDim]float64
+				var gradW1 [PolicyHiddenDim][MoveFeatureDim]float64
+
+				for cIdx, cf := range s.CandidateFeatures {
+					coeff := probs[cIdx]
+					if cIdx == s.PlayedIndex {
 						coeff -= 1.0
 					}
 					for j := 0; j < MoveFeatureDim && j < len(cf); j++ {
-						grad[j] += coeff * cf[j]
+						gradSkip[j] += coeff * cf[j]
+					}
+					hk := hiddens[cIdx]
+					for k := 0; k < PolicyHiddenDim; k++ {
+						gradW2[k] += coeff * hk[k]
+						dAct := coeff * m.PolicyW2[k] * (1.0 - hk[k]*hk[k])
+						gradB1[k] += dAct
+						for j := 0; j < MoveFeatureDim && j < len(cf); j++ {
+							gradW1[k][j] += dAct * cf[j]
+						}
 					}
 				}
+				pMlpLR := pLR / float64(PolicyHiddenDim)
 				for j := 0; j < MoveFeatureDim; j++ {
-					m.PolicyWeights[j] = m.PolicyWeights[j]*(1.0-opts.L2Decay) - pLR*grad[j]
+					m.PolicyWeights[j] = m.PolicyWeights[j]*(1.0-opts.L2Decay) - pLR*clampGrad(gradSkip[j])
+				}
+				for k := 0; k < PolicyHiddenDim; k++ {
+					m.PolicyW2[k] = m.PolicyW2[k]*(1.0-opts.L2Decay) - pMlpLR*clampGrad(gradW2[k])
+					m.PolicyB1[k] = m.PolicyB1[k]*(1.0-opts.L2Decay) - pMlpLR*clampGrad(gradB1[k])
+					for j := 0; j < MoveFeatureDim; j++ {
+						m.PolicyW1[k][j] = m.PolicyW1[k][j]*(1.0-opts.L2Decay) - pMlpLR*clampGrad(gradW1[k][j])
+					}
 				}
 			}
 		}
@@ -106,16 +137,30 @@ func TrainOnDataset(m *ModelWeights, ds *Dataset, opts TrainOptions) TrainMetric
 	return metrics
 }
 
+func clampGrad(g float64) float64 {
+	if g > 1.0 {
+		return 1.0
+	}
+	if g < -1.0 {
+		return -1.0
+	}
+	return g
+}
+
 func candidateProbs(m *ModelWeights, cands [][]float64) []float64 {
+	probs, _ := candidateProbsAndHiddens(m, cands)
+	return probs
+}
+
+func candidateProbsAndHiddens(m *ModelWeights, cands [][]float64) ([]float64, [][PolicyHiddenDim]float64) {
 	n := len(cands)
 	probs := make([]float64, n)
+	hiddens := make([][PolicyHiddenDim]float64, n)
 	maxLogit := -1e18
 	for i, cf := range cands {
-		logit := 0.0
-		for j := 0; j < MoveFeatureDim && j < len(cf); j++ {
-			logit += m.PolicyWeights[j] * cf[j]
-		}
+		logit, h := m.policyLogitAndHidden(cf)
 		probs[i] = logit
+		hiddens[i] = h
 		if logit > maxLogit {
 			maxLogit = logit
 		}
@@ -130,7 +175,7 @@ func candidateProbs(m *ModelWeights, cands [][]float64) []float64 {
 			probs[i] /= sumExp
 		}
 	}
-	return probs
+	return probs, hiddens
 }
 
 func computeValueMSE(m *ModelWeights, ds *Dataset) float64 {
@@ -140,11 +185,8 @@ func computeValueMSE(m *ModelWeights, ds *Dataset) float64 {
 	totalErr := 0.0
 	totalW := 0.0
 	for _, s := range ds.Samples {
-		sum := 0.0
-		for i := 0; i < PositionFeatureDim && i < len(s.PositionFeatures); i++ {
-			sum += m.ValueWeights[i] * s.PositionFeatures[i]
-		}
-		pred := math.Tanh(sum)
+		raw, _ := m.valueRawAndHidden(s.PositionFeatures)
+		pred := math.Tanh(raw)
 		diff := pred - s.OutcomeValue
 		totalErr += s.Weight * diff * diff
 		totalW += s.Weight

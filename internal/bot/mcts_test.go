@@ -119,3 +119,26 @@ func TestMCTSBotAvoidsDefendedQueenBlunder(t *testing.T) {
 		t.Fatalf("MCTSBot blundered Queen onto defended pawn at (8,1)")
 	}
 }
+
+func TestMCTSBotQuiescenceSpotsMultiPlayerHangingQueen(t *testing.T) {
+	// Red's Queen at (7,6) is undefended and attacked by Yellow's Rook at (3,6) (2 turns later!).
+	// Quiescence depth 3 sees Blue -> Yellow -> captures Red's Queen if Red doesn't move it or capture the Rook.
+	g := &game.Game{Mode: game.ModeFFA, Turn: game.Red}
+	g.Board[13][7] = game.Piece{Type: game.King, Owner: game.Red}
+	g.Board[7][0] = game.Piece{Type: game.King, Owner: game.Blue}
+	g.Board[0][6] = game.Piece{Type: game.King, Owner: game.Yellow}
+	g.Board[6][13] = game.Piece{Type: game.King, Owner: game.Green}
+
+	g.Board[7][6] = game.Piece{Type: game.Queen, Owner: game.Red}
+	g.Board[3][6] = game.Piece{Type: game.Rook, Owner: game.Yellow}
+
+	b := NewMCTSBot(DefaultTier1Model(), MCTSConfig{Iterations: 60, ExplorationC: 1.4, QuiescenceDepth: 3}, 11)
+	mv, err := b.ChooseMove(g)
+	if err != nil {
+		t.Fatalf("MCTSBot failed: %v", err)
+	}
+	// Red should move the Queen (either capturing Yellow's Rook at (3,6) or retreating).
+	if mv.From != (game.Coord{Row: 7, Col: 6}) {
+		t.Fatalf("expected MCTSBot with quiescence to rescue/capture with hanging Queen at (7,6), got %v", mv)
+	}
+}

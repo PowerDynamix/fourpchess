@@ -41,13 +41,14 @@ func (m Move) Algebraic() string {
 
 // HistoryEntry records a single ply or resignation along with the pre-move snapshot for undo.
 type HistoryEntry struct {
-	Ply      int
-	Player   Player
-	Move     Move
-	IsResign bool
-	Notation string
-	Snapshot *Game
-	ClockRem [PlayerCount]int64 // remaining ms before the move
+	Ply         int
+	Player      Player
+	Move        Move
+	IsResign    bool
+	Notation    string
+	Snapshot    *Game
+	ClockRem    [PlayerCount]int64 // remaining ms before the move
+	ClockBefore *Clock             // exact clock state before the move or resignation
 }
 
 // Session manages an active game, its clock, and move history with undo support.
@@ -68,13 +69,7 @@ func NewSession(mode Mode, tc TimeControl) *Session {
 // PlayMove executes mv, updates the clock increment, and records a snapshot for undo.
 func (s *Session) PlayMove(mv Move) error {
 	mover := s.Game.Turn
-	snap := s.Game.Clone()
-	var remMs [PlayerCount]int64
-	if s.Clock != nil {
-		for p := Player(0); p < PlayerCount; p++ {
-			remMs[p] = s.Clock.Remaining[p].Milliseconds()
-		}
-	}
+	entry := s.historyEntry(mover)
 
 	if err := s.Game.MakeMove(mv); err != nil {
 		return err
@@ -86,14 +81,10 @@ func (s *Session) PlayMove(mv Move) error {
 		}
 	}
 
-	s.History = append(s.History, HistoryEntry{
-		Ply:      s.Game.Ply,
-		Player:   mover,
-		Move:     mv,
-		Notation: mv.Algebraic(),
-		Snapshot: snap,
-		ClockRem: remMs,
-	})
+	entry.Ply = s.Game.Ply
+	entry.Move = mv
+	entry.Notation = mv.Algebraic()
+	s.History = append(s.History, entry)
 	return nil
 }
 
@@ -102,25 +93,27 @@ func (s *Session) Resign(p Player) {
 	if s.Game.GameOver || s.Game.Eliminated[p] || s.Game.Resigned[p] {
 		return
 	}
-	snap := s.Game.Clone()
-	var remMs [PlayerCount]int64
-	if s.Clock != nil {
-		for q := Player(0); q < PlayerCount; q++ {
-			remMs[q] = s.Clock.Remaining[q].Milliseconds()
-		}
-	}
+	entry := s.historyEntry(p)
 	s.Game.Resign(p)
 	if s.Clock != nil && s.Game.GameOver {
 		s.Clock.Running = false
 	}
-	s.History = append(s.History, HistoryEntry{
-		Ply:      s.Game.Ply,
-		Player:   p,
-		IsResign: true,
-		Notation: "resign",
-		Snapshot: snap,
-		ClockRem: remMs,
-	})
+	entry.Ply = s.Game.Ply
+	entry.IsResign = true
+	entry.Notation = "resign"
+	s.History = append(s.History, entry)
+}
+
+func (s *Session) historyEntry(p Player) HistoryEntry {
+	entry := HistoryEntry{Player: p, Snapshot: s.Game.Clone()}
+	if s.Clock != nil {
+		clock := *s.Clock
+		entry.ClockBefore = &clock
+		for seat, remaining := range clock.Remaining {
+			entry.ClockRem[seat] = remaining.Milliseconds()
+		}
+	}
+	return entry
 }
 
 // Undo reverts the last played move and restores the previous game and clock state.
@@ -128,14 +121,36 @@ func (s *Session) Undo() bool {
 	if len(s.History) == 0 {
 		return false
 	}
-	last := s.History[len(s.History)-1]
-	s.History = s.History[:len(s.History)-1]
+	s.undoFrom(len(s.History) - 1)
+	return true
+}
+
+// UndoTurn restores the position before the player's most recent turn.
+func (s *Session) UndoTurn(p Player) bool {
+	for i := len(s.History) - 1; i >= 0; i-- {
+		entry := s.History[i]
+		if entry.Player == p && entry.Snapshot.Turn == p && !entry.Snapshot.Resigned[p] {
+			s.undoFrom(i)
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Session) undoFrom(index int) {
+	last := s.History[index]
+	clear(s.History[index:])
+	s.History = s.History[:index]
 	s.Game = last.Snapshot.Clone()
-	if s.Clock != nil && !s.Clock.Control.Untimed {
+	if last.ClockBefore != nil {
+		if s.Clock == nil {
+			s.Clock = new(Clock)
+		}
+		*s.Clock = *last.ClockBefore
+	} else if s.Clock != nil && !s.Clock.Control.Untimed {
 		for p := Player(0); p < PlayerCount; p++ {
 			s.Clock.Remaining[p] = time.Duration(last.ClockRem[p]) * time.Millisecond
 		}
 		s.Clock.Running = !s.Game.GameOver
 	}
-	return true
 }

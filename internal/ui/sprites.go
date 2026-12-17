@@ -2,9 +2,11 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 
+	"fourpchess/internal/bot"
 	"fourpchess/internal/game"
 )
 
@@ -93,7 +95,7 @@ func (ps *PieceSprites) Draw(pc game.Piece, dstRect rl.Rectangle, dead bool) {
 	cx := int32(dstRect.X + dstRect.Width/2)
 	cy := int32(dstRect.Y + dstRect.Height/2)
 	rl.DrawCircle(cx, cy, dstRect.Width*0.35, c)
-	rl.DrawText(pc.Type.Notation(), cx-6, cy-10, 20, rl.White)
+	drawText(pc.Type.Notation(), cx-6, cy-10, 20, rl.White)
 }
 
 func playerColor(p game.Player) rl.Color {
@@ -109,4 +111,50 @@ func playerColor(p game.Player) rl.Color {
 	default:
 		return rl.Gray
 	}
+}
+
+// ReviewIcons stores loaded Raylib textures for the 10 move-review ranks from assets/icons/.
+type ReviewIcons struct {
+	textures [11]rl.Texture2D
+	loaded   [11]bool
+}
+
+// Load loads all move-review icon PNGs from assets/icons/.
+func (ri *ReviewIcons) Load() {
+	for _, rk := range bot.AllMoveRanks {
+		path := fmt.Sprintf("assets/icons/%s.png", strings.ToLower(rk.String()))
+		img := rl.LoadImage(path)
+		if img == nil || img.Data == nil {
+			continue
+		}
+		tex := rl.LoadTextureFromImage(img)
+		rl.UnloadImage(img)
+		if tex.ID != 0 {
+			rl.SetTextureFilter(tex, rl.FilterBilinear)
+			ri.textures[rk] = tex
+			ri.loaded[rk] = true
+		}
+	}
+}
+
+// Unload frees all loaded review icon textures.
+func (ri *ReviewIcons) Unload() {
+	for i := range ri.textures {
+		if ri.loaded[i] {
+			rl.UnloadTexture(ri.textures[i])
+			ri.loaded[i] = false
+		}
+	}
+}
+
+// Draw renders the icon for rk inside dstRect, returning true if a texture was drawn.
+func (ri *ReviewIcons) Draw(rk bot.MoveRank, dstRect rl.Rectangle, alpha uint8) bool {
+	if int(rk) >= len(ri.loaded) || !ri.loaded[rk] {
+		return false
+	}
+	tex := ri.textures[rk]
+	src := rl.Rectangle{X: 0, Y: 0, Width: float32(tex.Width), Height: float32(tex.Height)}
+	tint := rl.Color{R: 255, G: 255, B: 255, A: alpha}
+	rl.DrawTexturePro(tex, src, dstRect, rl.Vector2{}, 0, tint)
+	return true
 }

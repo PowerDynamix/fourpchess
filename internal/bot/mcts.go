@@ -9,15 +9,17 @@ import (
 
 // MCTSConfig configures the pure-Go 4-player PUCT MCTS search.
 type MCTSConfig struct {
-	Iterations   int
-	ExplorationC float64
+	Iterations      int
+	ExplorationC    float64
+	QuiescenceDepth int
 }
 
 // DefaultMCTSConfig returns interactive-speed MCTS settings.
 func DefaultMCTSConfig() MCTSConfig {
 	return MCTSConfig{
-		Iterations:   140,
-		ExplorationC: 1.4,
+		Iterations:      140,
+		ExplorationC:    1.4,
+		QuiescenceDepth: 3,
 	}
 }
 
@@ -49,6 +51,9 @@ func NewMCTSBot(model *ModelWeights, cfg MCTSConfig, seed int64) *MCTSBot {
 	}
 	if cfg.ExplorationC <= 0 {
 		cfg.ExplorationC = DefaultMCTSConfig().ExplorationC
+	}
+	if cfg.QuiescenceDepth == 0 {
+		cfg.QuiescenceDepth = DefaultMCTSConfig().QuiescenceDepth
 	}
 	return &MCTSBot{
 		Model:  model,
@@ -96,10 +101,7 @@ func (b *MCTSBot) ChooseMove(g *game.Game) (game.Move, error) {
 			}
 		}
 
-		var vals [game.PlayerCount]float64
-		for p := game.Player(0); p < game.PlayerCount; p++ {
-			vals[p] = b.Model.EvaluatePosition(node.state, p)
-		}
+		vals := b.evaluateLeaf(node.state)
 
 		// Backpropagation
 		for cur := node; cur != nil; cur = cur.parent {
@@ -173,4 +175,69 @@ func (b *MCTSBot) selectChild(node *mctsNode) *mctsNode {
 		}
 	}
 	return bestChild
+}
+
+func (b *MCTSBot) evaluateLeaf(state *game.Game) [game.PlayerCount]float64 {
+	return quiescenceEval(b.Model, state, b.Config.QuiescenceDepth)
+}
+
+func quiescenceEval(model *ModelWeights, state *game.Game, depth int) [game.PlayerCount]float64 {
+	var standPat [game.PlayerCount]float64
+	for p := game.Player(0); p < game.PlayerCount; p++ {
+		standPat[p] = model.EvaluatePosition(state, p)
+	}
+	if depth <= 0 || state.GameOver {
+		return standPat
+	}
+	turn := state.Turn
+	if state.Eliminated[turn] || state.Resigned[turn] {
+		return standPat
+	}
+
+	moves := state.LegalMovesFor(turn)
+	bestScore := 0
+	var bestMoves []game.Move
+	for _, mv := range moves {
+		target := state.Board[mv.To.Row][mv.To.Col]
+		mover := state.Board[mv.From.Row][mv.From.Col]
+		if target.IsEmpty() && mv.Promotion == game.Empty {
+			continue
+		}
+		score := 0
+		if !target.IsEmpty() && !state.Eliminated[target.Owner] && !state.Resigned[target.Owner] {
+			val := pieceValue(target.Type)
+			attVal := pieceValue(mover.Type)
+			if !state.IsSquareAttacked(mv.To, turn) {
+				score += val * 10
+			} else if val >= attVal {
+				score += (val - attVal + 1) * 6
+			}
+		}
+		if mv.Promotion != game.Empty {
+			score += pieceValue(mv.Promotion) * 5
+		}
+		if score > bestScore {
+			bestScore = score
+			bestMoves = []game.Move{mv}
+		} else if score == bestScore && score > 0 && len(bestMoves) < 2 {
+			bestMoves = append(bestMoves, mv)
+		}
+	}
+
+	if len(bestMoves) == 0 {
+		return standPat
+	}
+
+	bestVals := standPat
+	for _, mv := range bestMoves {
+		next := state.Clone()
+		if err := next.MakeMove(mv); err != nil {
+			continue
+		}
+		childVals := quiescenceEval(model, next, depth-1)
+		if childVals[turn] > bestVals[turn] {
+			bestVals = childVals
+		}
+	}
+	return bestVals
 }

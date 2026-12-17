@@ -6,6 +6,19 @@ import (
 	"fourpchess/internal/game"
 )
 
+func TestArenaAdjudicatesAZeroScoreTieWithoutSeatBias(t *testing.T) {
+	random := func(seed int64) Bot { return NewRandomBot(seed) }
+	res, err := RunArena(random, random, "candidate", "opponent", ArenaConfig{
+		Games: 4, Mode: game.ModeFFA, MaxPlies: 1, Seed: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ReachedPlyLimit != 4 || res.Draws != 4 || res.CandidateWins != 0 || res.OpponentWins != 0 {
+		t.Fatalf("expected four games scored as ties at the cap, got %+v", res)
+	}
+}
+
 func TestRunArenaGreedyVsRandom(t *testing.T) {
 	greedyFactory := func(seed int64) Bot { return NewGreedyBot(seed) }
 	randomFactory := func(seed int64) Bot { return NewRandomBot(seed) }

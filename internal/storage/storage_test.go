@@ -2,6 +2,8 @@ package storage
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -166,5 +168,41 @@ func TestParseChessComPGN4RealGame(t *testing.T) {
 	}
 	if rec.Scores != [4]int{50, 50, 10, 54} {
 		t.Fatalf("expected scores [50 50 10 54], got %v", rec.Scores)
+	}
+}
+
+func TestParseAllChessComPGN4Files(t *testing.T) {
+	dir := "../../replays/chess.com"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir(%s) failed: %v", dir, err)
+	}
+	for _, ent := range entries {
+		if ent.IsDir() || filepath.Ext(ent.Name()) != ".pgn4" {
+			continue
+		}
+		full := filepath.Join(dir, ent.Name())
+		if _, err := LoadPGN4File(full); err != nil {
+			t.Errorf("LoadPGN4File(%s) failed: %v", full, err)
+		}
+	}
+}
+
+func TestParseChessComResignPrefixMove(t *testing.T) {
+	pgn4 := `[Variant "Modern"]
+1. e3 1. c7 1. g12 1. l6
+2. R&Kh2 2. d7 2. h12 2. k6`
+	rec, err := ParsePGN4(pgn4)
+	if err != nil {
+		t.Fatalf("ParsePGN4(R&Kh2) failed: %v", err)
+	}
+	if len(rec.Moves) != 9 {
+		t.Fatalf("expected 9 move records (4 + resign + Kh2 + 3), got %d", len(rec.Moves))
+	}
+	if !rec.Moves[4].IsResign || rec.Moves[4].Player != game.Red {
+		t.Fatalf("expected ply 5 to be Red resign, got %+v", rec.Moves[4])
+	}
+	if rec.Moves[5].Player != game.Red || rec.Moves[5].IsResign {
+		t.Fatalf("expected ply 6 to be Red zombie king move, got %+v", rec.Moves[5])
 	}
 }

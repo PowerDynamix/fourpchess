@@ -40,6 +40,7 @@ type GameRecord struct {
 	Mode                     game.Mode    `json:"mode"`
 	TimeControl              string       `json:"time_control,omitempty"`
 	Seats                    [4]string    `json:"seats,omitempty"`
+	StartFEN                 string       `json:"start_fen,omitempty"`
 	Moves                    []MoveRecord `json:"moves"`
 	Scores                   [4]int       `json:"scores"`
 	Outcome                  Outcome      `json:"outcome"`

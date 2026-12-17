@@ -1,6 +1,9 @@
 package game
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestIsValidSquareCountAndCorners(t *testing.T) {
 	validCount := 0
@@ -270,19 +273,23 @@ func TestResignZombieKingAndCheckmate(t *testing.T) {
 		t.Fatalf("expected Blue resigned & gray but not yet eliminated, got resigned=%v gray=%v elim=%v", g.Resigned[Blue], g.IsGray(Blue), g.Eliminated[Blue])
 	}
 
-	// Only Blue's King should have legal moves, not Blue's Rook, and it must not capture its own pieces.
+	// Only Blue's King should have legal moves, not Blue's Rook, and it can capture its own gray pieces.
 	g.Board[4][0] = Piece{Type: Pawn, Owner: Blue}
 	blueMoves := g.LegalMovesFor(Blue)
 	if len(blueMoves) == 0 {
 		t.Fatal("expected Blue's zombie king to still have legal moves")
 	}
+	sawSelfGrayCapture := false
 	for _, mv := range blueMoves {
 		if g.Board[mv.From.Row][mv.From.Col].Type != King {
 			t.Fatalf("resigned player should only move King, got move from %+v", mv.From)
 		}
-		if g.Board[mv.To.Row][mv.To.Col].Owner == Blue && !g.Board[mv.To.Row][mv.To.Col].IsEmpty() {
-			t.Fatalf("resigned king must not capture its own piece at %+v", mv.To)
+		if mv.To == (Coord{4, 0}) {
+			sawSelfGrayCapture = true
 		}
+	}
+	if !sawSelfGrayCapture {
+		t.Fatal("expected resigned zombie king to be able to capture its own gray pawn at (4,0)")
 	}
 
 	// Red can still checkmate Blue's resigned king for CheckmateBonus.
@@ -294,6 +301,77 @@ func TestResignZombieKingAndCheckmate(t *testing.T) {
 	}
 	if !g.Eliminated[Blue] || g.Scores[Red] != CheckmateBonus {
 		t.Fatalf("expected Blue eliminated and Red +%d, got elim=%v score=%d", CheckmateBonus, g.Eliminated[Blue], g.Scores[Red])
+	}
+}
+
+func TestResignOnStartBoardKingCanMove(t *testing.T) {
+	g := NewGame(ModeFFA)
+	g.Resign(Red)
+	if !g.Resigned[Red] || g.GameOver {
+		t.Fatalf("expected Red resigned and game continuing, got resigned=%v over=%v", g.Resigned[Red], g.GameOver)
+	}
+	moves := g.LegalMovesFor(Red)
+	if len(moves) == 0 {
+		t.Fatal("expected Red's zombie king to have legal moves by capturing adjacent gray pieces on start board")
+	}
+	if err := g.MakeMove(moves[0]); err != nil {
+		t.Fatalf("expected zombie king move %v to succeed: %v", moves[0], err)
+	}
+}
+
+func TestImmediateFFACheckmateEvenIfPieceCapturable(t *testing.T) {
+	// Red's Bishop checkmates Green immediately, even though Blue moves next and could capture Red's Bishop.
+	g := &Game{Mode: ModeFFA, Turn: Red}
+	g.Board[13][6] = Piece{Type: King, Owner: Red}
+	g.Board[7][0] = Piece{Type: King, Owner: Blue}
+	g.Board[0][6] = Piece{Type: King, Owner: Yellow}
+	g.Board[6][13] = Piece{Type: King, Owner: Green} // n8
+
+	// Block all escape squares around Green King at (6,13): (5,13), (6,12), (7,12), (7,13)
+	// and defend (5,12) with a Red Rook at (5,10) so Green King cannot capture the Bishop.
+	g.Board[5][12] = Piece{Type: Pawn, Owner: Green}
+	g.Board[5][13] = Piece{Type: Pawn, Owner: Green}
+	g.Board[6][12] = Piece{Type: Pawn, Owner: Green}
+	g.Board[7][12] = Piece{Type: Pawn, Owner: Green}
+	g.Board[7][13] = Piece{Type: Pawn, Owner: Green}
+	g.Board[5][10] = Piece{Type: Rook, Owner: Red}
+	g.Board[13][4] = Piece{Type: Bishop, Owner: Red} // e1 -> (5,12)
+	g.Board[5][1] = Piece{Type: Rook, Owner: Blue}   // Blue Rook can capture (5,12) on Blue's turn
+
+	if err := g.MakeMove(Move{From: Coord{13, 4}, To: Coord{5, 12}}); err != nil {
+		t.Fatalf("Red mating move failed: %v", err)
+	}
+	if !g.Eliminated[Green] {
+		t.Fatal("expected Green to be eliminated immediately by checkmate")
+	}
+	if g.Scores[Red] < CheckmateBonus {
+		t.Fatalf("expected Red to receive CheckmateBonus (%d), got %d", CheckmateBonus, g.Scores[Red])
+	}
+	if g.Turn != Blue {
+		t.Fatalf("expected turn to advance to Blue, got %v", g.Turn)
+	}
+}
+
+func TestTimeoutAutoResignsWithZombieKing(t *testing.T) {
+	g := NewGame(ModeFFA)
+	tc := TimeControl{Initial: 1 * time.Second}
+	clk := NewClock(tc)
+	if _, flagged := clk.Tick(2.0, g); !flagged {
+		t.Fatal("expected Red to flag on timeout")
+	}
+	if !g.Resigned[Red] || g.Eliminated[Red] || g.GameOver {
+		t.Fatalf("expected Red auto-resigned with zombie king (not eliminated), got resigned=%v elim=%v over=%v", g.Resigned[Red], g.Eliminated[Red], g.GameOver)
+	}
+	// Further clock ticks while Red's zombie king is waiting should not flag or eliminate Red.
+	if _, flagged := clk.Tick(1.0, g); flagged {
+		t.Fatal("expected no repeated flag for already-resigned zombie king")
+	}
+	moves := g.LegalMovesFor(Red)
+	if len(moves) == 0 {
+		t.Fatal("expected timed-out Red zombie king to have legal moves")
+	}
+	if err := g.MakeMove(moves[0]); err != nil {
+		t.Fatalf("expected timed-out zombie king move to succeed: %v", err)
 	}
 }
 
@@ -480,5 +558,124 @@ func TestTwoPlayersRemainResignCloseScoreOpponentWins(t *testing.T) {
 	g.Resign(Red)
 	if !g.GameOver || !g.HasWinner || g.Winner != Blue {
 		t.Fatalf("expected Blue to win (60 vs 50), got over=%v winner=%s scores=%v", g.GameOver, g.Winner, g.Scores)
+	}
+}
+
+func clearBoardForTest(g *Game) {
+	for r := 0; r < BoardSize; r++ {
+		for c := 0; c < BoardSize; c++ {
+			g.Board[r][c] = Piece{}
+		}
+	}
+}
+
+func TestStalemateInFFA(t *testing.T) {
+	// Blue's king sits at valid corner (0,3). Adjacent valid squares are (0,4), (1,3), (1,4).
+	// Red moves Queen from (2,5) to (2,4): attacks (0,4), (1,4), and (1,3) without checking (0,3).
+	g := NewGame(ModeFFA)
+	clearBoardForTest(g)
+	g.Board[13][7] = Piece{Type: King, Owner: Red}
+	g.Board[0][3] = Piece{Type: King, Owner: Blue}
+	g.Board[0][10] = Piece{Type: King, Owner: Yellow}
+	g.Board[7][13] = Piece{Type: King, Owner: Green}
+	g.Board[2][5] = Piece{Type: Queen, Owner: Red}
+	g.Turn = Red
+
+	if err := g.MakeMove(Move{From: Coord{2, 5}, To: Coord{2, 4}}); err != nil {
+		t.Fatalf("unexpected move error: %v", err)
+	}
+
+	if g.InCheck(Blue) {
+		t.Fatal("expected Blue not to be in check on stalemate")
+	}
+	if got := len(g.LegalMovesFor(Blue)); got != 0 {
+		t.Fatalf("expected Blue to have 0 legal moves, got %d", got)
+	}
+	if !g.Eliminated[Blue] {
+		t.Fatal("expected Blue to be eliminated by stalemate")
+	}
+	if g.Scores[Red] != StalemateBonus {
+		t.Fatalf("expected Red to earn StalemateBonus (%d), got %d", StalemateBonus, g.Scores[Red])
+	}
+	if g.GameOver {
+		t.Fatal("expected FFA game to continue with 3 active players remaining")
+	}
+	if g.Turn != Yellow {
+		t.Fatalf("expected turn to skip stalemated Blue and advance to Yellow, got %s", g.Turn)
+	}
+}
+
+func TestStalemateInFFALastOpponentEndsGame(t *testing.T) {
+	g := NewGame(ModeFFA)
+	clearBoardForTest(g)
+	g.Eliminated[Yellow] = true
+	g.Eliminated[Green] = true
+	g.Board[13][7] = Piece{Type: King, Owner: Red}
+	g.Board[0][3] = Piece{Type: King, Owner: Blue}
+	g.Board[2][5] = Piece{Type: Queen, Owner: Red}
+	g.Turn = Red
+
+	if err := g.MakeMove(Move{From: Coord{2, 5}, To: Coord{2, 4}}); err != nil {
+		t.Fatalf("unexpected move error: %v", err)
+	}
+
+	if g.InCheck(Blue) {
+		t.Fatal("expected Blue not to be in check")
+	}
+	if !g.Eliminated[Blue] {
+		t.Fatal("expected Blue to be eliminated by stalemate")
+	}
+	if g.Scores[Red] != StalemateBonus {
+		t.Fatalf("expected Red score %d, got %d", StalemateBonus, g.Scores[Red])
+	}
+	if !g.GameOver || !g.HasWinner || g.Winner != Red {
+		t.Fatalf("expected Red to win after stalemating last opponent, got over=%v hasWinner=%v winner=%s",
+			g.GameOver, g.HasWinner, g.Winner)
+	}
+}
+
+func TestStalemateInTeamsEndsInDraw(t *testing.T) {
+	g := NewGame(ModeTeams)
+	clearBoardForTest(g)
+	g.Board[13][7] = Piece{Type: King, Owner: Red}
+	g.Board[0][3] = Piece{Type: King, Owner: Blue}
+	g.Board[0][10] = Piece{Type: King, Owner: Yellow}
+	g.Board[7][13] = Piece{Type: King, Owner: Green}
+	g.Board[2][5] = Piece{Type: Queen, Owner: Red}
+	g.Turn = Red
+
+	if err := g.MakeMove(Move{From: Coord{2, 5}, To: Coord{2, 4}}); err != nil {
+		t.Fatalf("unexpected move error: %v", err)
+	}
+
+	if g.InCheck(Blue) {
+		t.Fatal("expected Blue not to be in check")
+	}
+	if !g.GameOver || !g.IsDraw || g.HasWinner {
+		t.Fatalf("expected Teams game to end in draw on stalemate, got over=%v draw=%v hasWinner=%v",
+			g.GameOver, g.IsDraw, g.HasWinner)
+	}
+}
+
+func TestScoreBreakdownTracksCapturesMateAndStalemate(t *testing.T) {
+	g := NewGame(ModeFFA)
+	clearBoardForTest(g)
+	g.Board[13][7] = Piece{Type: King, Owner: Red}
+	g.Board[0][3] = Piece{Type: King, Owner: Blue}
+	g.Board[0][10] = Piece{Type: King, Owner: Yellow}
+	g.Board[7][13] = Piece{Type: King, Owner: Green}
+	g.Board[2][5] = Piece{Type: Queen, Owner: Red}
+	g.Board[2][4] = Piece{Type: Rook, Owner: Blue}
+	g.Turn = Red
+
+	// Red captures Blue Rook (5 pts) on (2,4), which also stalemates Blue (+20 StalemateBonus).
+	if err := g.MakeMove(Move{From: Coord{2, 5}, To: Coord{2, 4}}); err != nil {
+		t.Fatalf("unexpected move error: %v", err)
+	}
+	if g.Scores[Red] != 25 || g.ScoreBreakdown[Red].Captures != 5 || g.ScoreBreakdown[Red].Stalemate != 20 {
+		t.Fatalf("unexpected breakdown: score=%d bd=%+v", g.Scores[Red], g.ScoreBreakdown[Red])
+	}
+	if got := g.FormatScoreBreakdown(Red); got != "Cap:5 Stl:20" {
+		t.Fatalf("unexpected FormatScoreBreakdown: %q", got)
 	}
 }

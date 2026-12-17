@@ -12,6 +12,7 @@ type ArenaConfig struct {
 	Mode     game.Mode
 	MaxPlies int
 	Seed     int64
+	Workers  int
 }
 
 // ArenaResult summarizes the head-to-head benchmark between candidate and opponent bots.
@@ -22,6 +23,7 @@ type ArenaResult struct {
 	CandidateWins     int
 	OpponentWins      int
 	Draws             int
+	ReachedPlyLimit   int
 	CandidateAvgScore float64
 	OpponentAvgScore  float64
 	WinRate           float64
@@ -47,7 +49,19 @@ func RunArena(candidateFactory, opponentFactory Factory, candidateName, opponent
 	var candScoreSum, oppScoreSum float64
 	var candSeatsTotal, oppSeatsTotal int
 
-	for gIdx := 0; gIdx < cfg.Games; gIdx++ {
+	type gameOutcome struct {
+		candScoreSum    float64
+		oppScoreSum     float64
+		candSeats       int
+		oppSeats        int
+		reachedPlyLimit bool
+		isDraw          bool
+		candWon         bool
+		err             error
+	}
+
+	outcomes := make([]gameOutcome, cfg.Games)
+	runOne := func(gIdx int) gameOutcome {
 		var bots [game.PlayerCount]Bot
 		var isCandidate [game.PlayerCount]bool
 
@@ -76,45 +90,85 @@ func RunArena(candidateFactory, opponentFactory Factory, candidateName, opponent
 			}
 		}
 
-		records, err := RunSelfPlay(bots, SelfPlayConfig{
-			NumGames: 1,
-			Mode:     cfg.Mode,
-			MaxPlies: cfg.MaxPlies,
-			Seed:     cfg.Seed + int64(gIdx*1000),
-		})
-		if err != nil {
-			return ArenaResult{}, err
+		g := game.NewGame(cfg.Mode)
+		if err := playBotGame(g, bots, cfg.MaxPlies, cfg.Seed+int64(gIdx)*1000, g.MakeMove); err != nil {
+			return gameOutcome{err: fmt.Errorf("arena game %d: %w", gIdx+1, err)}
 		}
-		rec := records[0]
+		var out gameOutcome
+		if !g.GameOver {
+			out.reachedPlyLimit = true
+			g.Adjudicate()
+		}
 
 		for p := game.Player(0); p < game.PlayerCount; p++ {
 			if isCandidate[p] {
-				candScoreSum += float64(rec.Scores[p])
-				candSeatsTotal++
+				out.candScoreSum += float64(g.Scores[p])
+				out.candSeats++
 			} else {
-				oppScoreSum += float64(rec.Scores[p])
-				oppSeatsTotal++
+				out.oppScoreSum += float64(g.Scores[p])
+				out.oppSeats++
 			}
 		}
 
-		if rec.Outcome.IsDraw || !rec.Outcome.HasWinner {
-			res.Draws++
-			continue
+		if g.IsDraw || !g.HasWinner {
+			out.isDraw = true
+			return out
 		}
 
 		if cfg.Mode == game.ModeTeams {
 			candTeam := gIdx % 2
-			if rec.Outcome.WinnerTeam == candTeam {
-				res.CandidateWins++
-			} else {
-				res.OpponentWins++
-			}
+			out.candWon = g.WinnerTeam == candTeam
 		} else {
-			if isCandidate[rec.Outcome.Winner] {
-				res.CandidateWins++
-			} else {
-				res.OpponentWins++
-			}
+			out.candWon = isCandidate[g.Winner]
+		}
+		return out
+	}
+
+	workers := cfg.Workers
+	if workers <= 1 || cfg.Games <= 1 {
+		for gIdx := 0; gIdx < cfg.Games; gIdx++ {
+			outcomes[gIdx] = runOne(gIdx)
+		}
+	} else {
+		if workers > cfg.Games {
+			workers = cfg.Games
+		}
+		jobs := make(chan int, cfg.Games)
+		for gIdx := 0; gIdx < cfg.Games; gIdx++ {
+			jobs <- gIdx
+		}
+		close(jobs)
+		done := make(chan struct{}, workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				for gIdx := range jobs {
+					outcomes[gIdx] = runOne(gIdx)
+				}
+				done <- struct{}{}
+			}()
+		}
+		for w := 0; w < workers; w++ {
+			<-done
+		}
+	}
+
+	for _, out := range outcomes {
+		if out.err != nil {
+			return ArenaResult{}, out.err
+		}
+		candScoreSum += out.candScoreSum
+		oppScoreSum += out.oppScoreSum
+		candSeatsTotal += out.candSeats
+		oppSeatsTotal += out.oppSeats
+		if out.reachedPlyLimit {
+			res.ReachedPlyLimit++
+		}
+		if out.isDraw {
+			res.Draws++
+		} else if out.candWon {
+			res.CandidateWins++
+		} else {
+			res.OpponentWins++
 		}
 	}
 

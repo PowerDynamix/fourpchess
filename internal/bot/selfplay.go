@@ -36,43 +36,29 @@ func RunSelfPlay(bots [game.PlayerCount]Bot, cfg SelfPlayConfig) ([]storage.Game
 	records := make([]storage.GameRecord, 0, cfg.NumGames)
 	for gIdx := 0; gIdx < cfg.NumGames; gIdx++ {
 		s := game.NewSession(cfg.Mode, game.TimeUntimed())
-
-		for ply := 0; ply < cfg.MaxPlies && !s.Game.GameOver; ply++ {
-			turn := s.Game.Turn
-			b := bots[turn]
-			if b == nil {
-				b = NewRandomBot(cfg.Seed + int64(gIdx*1000+ply))
-			}
-			mv, err := b.ChooseMove(s.Game)
-			if err != nil {
-				break
-			}
-			if err := s.PlayMove(mv); err != nil {
-				return nil, fmt.Errorf("selfplay game %d ply %d: %w", gIdx, ply, err)
-			}
+		if err := playBotGame(s.Game, bots, cfg.MaxPlies, cfg.Seed+int64(gIdx)*1000, s.PlayMove); err != nil {
+			return nil, fmt.Errorf("selfplay game %d: %w", gIdx, err)
 		}
-
-		// If MaxPlies reached without natural GameOver, adjudicate by score/draw.
-		if !s.Game.GameOver {
-			s.Game.GameOver = true
-			if cfg.Mode == game.ModeFFA {
-				bestP := game.Red
-				bestScore := -1
-				for p := game.Player(0); p < game.PlayerCount; p++ {
-					if s.Game.Scores[p] > bestScore {
-						bestScore = s.Game.Scores[p]
-						bestP = p
-					}
-				}
-				s.Game.HasWinner = true
-				s.Game.Winner = bestP
-			} else {
-				s.Game.IsDraw = true
-			}
-		}
-
+		s.Game.Adjudicate()
 		records = append(records, storage.RecordFromSession(s, seats))
 	}
 
 	return records, nil
+}
+
+func playBotGame(g *game.Game, bots [game.PlayerCount]Bot, maxPlies int, seed int64, play func(game.Move) error) error {
+	for ply := 0; ply < maxPlies && !g.GameOver; ply++ {
+		b := bots[g.Turn]
+		if b == nil {
+			b = NewRandomBot(seed + int64(ply))
+		}
+		mv, err := b.ChooseMove(g)
+		if err == nil {
+			err = play(mv)
+		}
+		if err != nil {
+			return fmt.Errorf("ply %d: %w", ply, err)
+		}
+	}
+	return nil
 }

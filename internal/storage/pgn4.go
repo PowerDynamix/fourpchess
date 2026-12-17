@@ -18,12 +18,10 @@ func ParsePGN4(text string) (GameRecord, error) {
 		Outcome: Outcome{WinnerTeam: -1},
 	}
 
-	isChessCom := strings.Contains(text, "[GameNr ") || strings.Contains(text, "[StartFen4 ") || strings.Contains(text, "..")
-
 	var moveLines []string
 	for _, rawLine := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(rawLine)
-		if line == "" {
+		if line == "" || strings.HasPrefix(line, ";") {
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
@@ -33,12 +31,14 @@ func ParsePGN4(text string) (GameRecord, error) {
 		moveLines = append(moveLines, line)
 	}
 
-	if isChessCom {
+	if isChessComPGN4(text, moveLines) {
 		return parseChessComMovetext(rec, strings.Join(moveLines, " "))
 	}
 
-	cur := game.NewGame(rec.Mode)
-	cur.DisableAutoDraw = true
+	cur, err := NewGameFromRecord(rec)
+	if err != nil {
+		return GameRecord{}, err
+	}
 	for _, line := range moveLines {
 		for _, tok := range strings.Fields(line) {
 			// Skip turn numbers like "1." and result tokens like "0-1-0-0", "*", "1/2-1/2-1/2-1/2"
@@ -90,9 +90,10 @@ func parseChessComMovetext(rec GameRecord, movetext string) (GameRecord, error) 
 	cleaned := stripBracedComments(movetext)
 	rec.AllowResignedSelfCapture = true
 
-	cur := game.NewGame(rec.Mode)
-	cur.DisableAutoDraw = true
-	cur.AllowResignedSelfCapture = true
+	cur, err := NewGameFromRecord(rec)
+	if err != nil {
+		return GameRecord{}, err
+	}
 
 	advancePastEliminated := func(from game.Player) {
 		if cur.GameOver {
@@ -108,7 +109,7 @@ func parseChessComMovetext(rec GameRecord, movetext string) (GameRecord, error) 
 	}
 
 	for _, tok := range strings.Fields(cleaned) {
-		if tok == ".." || tok == "..." || strings.HasSuffix(tok, ".") || tok == "*" || tok == "1/2-1/2-1/2-1/2" || isResultToken(tok) {
+		if tok == ".." || tok == "..." || strings.HasSuffix(tok, ".") || tok == "*" || tok == "1/2-1/2-1/2-1/2" || isResultToken(tok) || strings.HasPrefix(tok, "$") {
 			continue
 		}
 
@@ -146,15 +147,31 @@ func parseChessComMovetext(rec GameRecord, movetext string) (GameRecord, error) 
 			continue
 		}
 
+		// Check if resign/timeout prefix ("R&" or "T&") is attached before a zombie king move (e.g. "R&Kh2", "T&Kg3")
+		player := cur.Turn
+		moveTok := tok
+		if strings.HasPrefix(moveTok, "R&") || strings.HasPrefix(moveTok, "T&") {
+			moveTok = moveTok[2:]
+			cur.Resign(player)
+			rec.Moves = append(rec.Moves, MoveRecord{
+				Ply:      cur.Ply,
+				Player:   player,
+				IsResign: true,
+				Notation: "resign",
+				Scores:   cur.Scores,
+			})
+			if cur.GameOver || cur.Eliminated[player] {
+				continue
+			}
+		}
+
 		// Check if resign/timeout suffix ('R' or 'T') is attached to the end of the move token (e.g. "Kg13-h12R", "O-OR", "Kn8-n7T")
 		var postAction byte
-		moveTok := tok
 		if strings.HasSuffix(moveTok, "R") || strings.HasSuffix(moveTok, "T") {
 			postAction = moveTok[len(moveTok)-1]
 			moveTok = moveTok[:len(moveTok)-1]
 		}
 
-		player := cur.Turn
 		mv, err := parseChessComMove(cur, player, moveTok)
 		if err != nil {
 			return GameRecord{}, fmt.Errorf("parse chess.com token %q at ply %d (%s): %w", tok, len(rec.Moves)+1, player, err)
@@ -194,6 +211,32 @@ func parseChessComMovetext(rec GameRecord, movetext string) (GameRecord, error) 
 	}
 
 	return finalizeParsedRecord(rec, cur), nil
+}
+
+func isChessComPGN4(text string, moveLines []string) bool {
+	if strings.Contains(text, "[GameNr ") ||
+		strings.Contains(text, "[StartFen4 ") ||
+		strings.Contains(text, "[FEN ") ||
+		strings.Contains(text, "[RuleVariants ") ||
+		strings.Contains(text, "[Site \"www.chess.com") ||
+		strings.Contains(text, "[RedElo ") ||
+		strings.Contains(text, "[Variant \"FFA\"") ||
+		strings.Contains(text, "[Variant \"Teams\"") ||
+		strings.Contains(text, "..") {
+		return true
+	}
+	cleaned := stripBracedComments(strings.Join(moveLines, " "))
+	for _, tok := range strings.Fields(cleaned) {
+		if strings.HasSuffix(tok, ".") || tok == "*" || tok == "1/2-1/2-1/2-1/2" || isResultToken(tok) || strings.HasPrefix(tok, "$") {
+			continue
+		}
+		// Compact native PGN4 always prefixes moves with R:, B:, Y:, or G:.
+		if len(tok) >= 2 && tok[1] == ':' && (tok[0] == 'R' || tok[0] == 'B' || tok[0] == 'Y' || tok[0] == 'G') {
+			return false
+		}
+		return true
+	}
+	return false
 }
 
 func stripBracedComments(s string) string {
@@ -256,31 +299,136 @@ func parseChessComMove(g *game.Game, p game.Player, tok string) (game.Move, erro
 		}
 	}
 
-	// Strip leading piece letter if uppercase (K, Q, R, B, N)
+	// Strip leading piece letter if uppercase (K, Q, D, R, B, N)
+	pieceType := game.Pawn
+	hasPieceLetter := false
+	var origPieceChar byte
 	if len(s) > 0 && s[0] >= 'A' && s[0] <= 'Z' {
+		hasPieceLetter = true
+		origPieceChar = s[0]
+		switch s[0] {
+		case 'K':
+			pieceType = game.King
+		case 'Q', 'D':
+			pieceType = game.Queen
+		case 'R':
+			pieceType = game.Rook
+		case 'B':
+			pieceType = game.Bishop
+		case 'N':
+			pieceType = game.Knight
+		default:
+			return game.Move{}, fmt.Errorf("unknown piece %q in %q", s[0], tok)
+		}
 		s = s[1:]
 	}
 
-	// Split on '-' or 'x' (e.g., "h2-h4", "j10xd4", "m5xBi1")
-	sepIdx := strings.IndexAny(s, "-x")
-	if sepIdx < 0 {
-		return game.Move{}, fmt.Errorf("missing separator in %q", tok)
-	}
-	fromStr := s[:sepIdx]
-	toStr := s[sepIdx+1:]
-	if len(toStr) > 0 && toStr[0] >= 'A' && toStr[0] <= 'Z' {
-		toStr = toStr[1:] // Strip captured piece letter like "xBi1" -> "i1"
+	// Try full-coordinate format first when '-' or 'x' separates two valid squares (e.g., "h2-h4", "j10xd4", "m5xBi1").
+	if sepIdx := strings.IndexAny(s, "-x"); sepIdx >= 0 {
+		fromStr := s[:sepIdx]
+		toStr := s[sepIdx+1:]
+		if len(toStr) > 0 && toStr[0] >= 'A' && toStr[0] <= 'Z' {
+			toStr = toStr[1:] // Strip captured piece letter like "xBi1" -> "i1"
+		}
+		if from, err1 := parseCoordAlgebraic(fromStr); err1 == nil {
+			if to, err2 := parseCoordAlgebraic(toStr); err2 == nil {
+				return game.Move{From: from, To: to, Promotion: promo}, nil
+			}
+		}
 	}
 
-	from, err := parseCoordAlgebraic(fromStr)
-	if err != nil {
-		return game.Move{}, err
+	return parseChessComSAN(g, p, s, pieceType, hasPieceLetter, origPieceChar, promo, tok)
+}
+
+func parseChessComSAN(g *game.Game, p game.Player, s string, pieceType game.PieceType, hasPieceLetter bool, origPieceChar byte, promo game.PieceType, origTok string) (game.Move, error) {
+	isCapture := strings.ContainsRune(s, 'x')
+	clean := strings.ReplaceAll(s, "x", "")
+	if len(clean) < 2 {
+		return game.Move{}, fmt.Errorf("invalid SAN %q", origTok)
 	}
-	to, err := parseCoordAlgebraic(toStr)
-	if err != nil {
-		return game.Move{}, err
+
+	// Parse trailing destination square: [a-n][1-14]
+	digitStart := len(clean)
+	for digitStart > 0 && clean[digitStart-1] >= '0' && clean[digitStart-1] <= '9' {
+		digitStart--
 	}
-	return game.Move{From: from, To: to, Promotion: promo}, nil
+	if digitStart == 0 || digitStart == len(clean) {
+		return game.Move{}, fmt.Errorf("missing destination square in %q", origTok)
+	}
+	fileIdx := digitStart - 1
+	to, err := parseCoordAlgebraic(clean[fileIdx:])
+	if err != nil {
+		return game.Move{}, fmt.Errorf("destination in %q: %w", origTok, err)
+	}
+	disambig := clean[:fileIdx]
+
+	var matches []game.Move
+	for _, mv := range g.LegalMovesFor(p) {
+		if mv.To != to {
+			continue
+		}
+		pc := g.Board[mv.From.Row][mv.From.Col]
+		if hasPieceLetter {
+			if pc.Type != pieceType {
+				continue
+			}
+		} else if pc.Type != game.Pawn {
+			continue
+		}
+		if promo != 0 && mv.Promotion != promo {
+			continue
+		}
+		if promo == 0 && mv.Promotion != 0 {
+			continue
+		}
+		if disambig != "" && !matchesDisambig(mv.From, disambig) {
+			continue
+		}
+		matches = append(matches, mv)
+	}
+
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) > 1 && (origPieceChar == 'Q' || origPieceChar == 'D') {
+		wantPromoted := origPieceChar == 'D'
+		var filtered []game.Move
+		for _, mv := range matches {
+			if g.Board[mv.From.Row][mv.From.Col].Promoted == wantPromoted {
+				filtered = append(filtered, mv)
+			}
+		}
+		if len(filtered) == 1 {
+			return filtered[0], nil
+		}
+		if len(filtered) > 0 {
+			matches = filtered
+		}
+	}
+	if len(matches) > 1 && isCapture {
+		for _, mv := range matches {
+			if !g.Board[mv.To.Row][mv.To.Col].IsEmpty() {
+				return mv, nil
+			}
+		}
+	}
+	if len(matches) > 0 {
+		return matches[0], nil
+	}
+	return game.Move{}, fmt.Errorf("no legal move matching %q for %s", origTok, p)
+}
+
+func matchesDisambig(from game.Coord, disambig string) bool {
+	if len(disambig) == 1 && disambig[0] >= 'a' && disambig[0] <= 'n' {
+		return int(from.Col) == int(disambig[0]-'a')
+	}
+	if rank, err := strconv.Atoi(disambig); err == nil {
+		return 14-int(from.Row) == rank
+	}
+	if sq, err := parseCoordAlgebraic(disambig); err == nil {
+		return from == sq
+	}
+	return false
 }
 
 func absDiff(a, b int8) int8 {
@@ -356,6 +504,27 @@ type ChessComArchiveItem struct {
 	PGN4   string `json:"pgn4"`
 }
 
+// ParseArchiveOrRecordJSON parses either a native GameRecord JSON, a ChessComArchiveItem JSON,
+// or a Chess.com WebSocket archive_game envelope JSON.
+func ParseArchiveOrRecordJSON(text string) (GameRecord, error) {
+	if rec, err := ReadGameRecord(strings.NewReader(text)); err == nil && len(rec.Moves) > 0 {
+		return rec, nil
+	}
+	var item ChessComArchiveItem
+	if err := json.Unmarshal([]byte(text), &item); err == nil && strings.TrimSpace(item.PGN4) != "" {
+		return ParsePGN4(item.PGN4)
+	}
+	var envelope struct {
+		Data string `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(text), &envelope); err == nil && strings.TrimSpace(envelope.Data) != "" {
+		if err := json.Unmarshal([]byte(envelope.Data), &item); err == nil && strings.TrimSpace(item.PGN4) != "" {
+			return ParsePGN4(item.PGN4)
+		}
+	}
+	return ReadGameRecord(strings.NewReader(text))
+}
+
 // LoadArchiveBundleJSON loads a JSON array of ChessComArchiveItem (or raw pgn4 strings) exported from the browser.
 func LoadArchiveBundleJSON(path string) ([]GameRecord, error) {
 	data, err := os.ReadFile(path)
@@ -407,6 +576,10 @@ func parsePGN4Header(inner string, rec *GameRecord) {
 		}
 	case "TimeControl":
 		rec.TimeControl = val
+	case "FEN", "StartFen4":
+		if val != "" && !strings.EqualFold(val, "4PC") {
+			rec.StartFEN = val
+		}
 	case "Red":
 		rec.Seats[game.Red] = val
 	case "Blue":
@@ -506,7 +679,10 @@ func isResultToken(tok string) bool {
 		return false
 	}
 	for _, p := range parts {
-		if p != "0" && p != "1" {
+		if p == "1/2" {
+			continue
+		}
+		if _, err := strconv.Atoi(p); err != nil {
 			return false
 		}
 	}

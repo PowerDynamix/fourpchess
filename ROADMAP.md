@@ -63,3 +63,19 @@ This roadmap defines progressive **data-collection and retraining milestones** f
 - **Finish games before saving:** Games saved mid-game (`[Result "*"]`) are skipped by default (`IncludeIncomplete: false`) because they lack a true win/loss outcome signal.
 - **Mix seats & modes:** Playing mostly as `Red` is fine (features are player-relative), and mixing `mcts-tier1` + `trained-latest` opponents produces cleaner tactical training samples than `random`.
 - **Keep older checkpoints:** `cmd/train` saves timestamped `models/checkpoint_vN_<timestamp>.json` files alongside `models/latest.json` so you can always revert or benchmark regressions with `cmd/arena`.
+
+## Difficulty Benchmark
+
+Each row used 16 games, rotating the candidate through every seat in Free-for-All and both sides in Teams. The seed was `20261213`, the limit was 240 plies, and both MCTS bots used 40 iterations per move. At the limit, Free-for-All uses the game's point and tie rules, and Teams records a draw.
+
+| Candidate vs. opponent | Free-for-All W–L–D | At limit | Teams W–L–D | At limit |
+| --- | ---: | ---: | ---: | ---: |
+| Greedy vs. Random | 16–0–0 | 14 | 8–0–8 | 6 |
+| Tier 1 MCTS vs. Greedy | 14–2–0 | 6 | 14–1–1 | 1 |
+| Trained v4 (309 games) vs. Tier 1 MCTS | 4–12–0 | 11 | 5–10–1 | 1 |
+
+Greedy and Tier 1 MCTS each beat the previous option in both modes. The v4 checkpoint lost to Tier 1 in both modes at this search budget. The FFA checkpoint matchup reached the ply limit in 11 of 16 games.
+
+```bash
+go run ./cmd/arena -candidate models/latest.json -opponent mcts-tier1 -mode ffa -games 16 -max-plies 240 -iters 40 -seed 20261213
+```

@@ -36,13 +36,13 @@ func TestTimeControlParseAndClockTimeout(t *testing.T) {
 		t.Fatalf("expected Red 2s after increment, got %v", clk.Remaining[Red])
 	}
 
-	// Now it's Blue's turn; tick 2.5s -> Blue flags and is eliminated
+	// Now it's Blue's turn; tick 2.5s -> Blue flags and auto-resigns with a random-walking zombie king
 	flaggedPlayer, flagged := clk.Tick(2.5, g)
 	if !flagged || flaggedPlayer != Blue {
 		t.Fatalf("expected Blue to flag, got flagged=%v player=%s", flagged, flaggedPlayer)
 	}
-	if !g.Eliminated[Blue] || g.Turn != Yellow {
-		t.Fatalf("expected Blue eliminated and Yellow turn, got elim=%v turn=%s", g.Eliminated[Blue], g.Turn)
+	if !g.Resigned[Blue] || g.Eliminated[Blue] {
+		t.Fatalf("expected Blue auto-resigned (not eliminated), got resigned=%v elim=%v", g.Resigned[Blue], g.Eliminated[Blue])
 	}
 }
 

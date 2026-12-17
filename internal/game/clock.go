@@ -103,7 +103,7 @@ func (c *Clock) Tick(dtSeconds float64, g *Game) (flagged Player, didFlag bool) 
 		return 0, false
 	}
 	active := g.Turn
-	if g.Eliminated[active] {
+	if g.Eliminated[active] || g.Resigned[active] {
 		return 0, false
 	}
 	dt := time.Duration(dtSeconds * float64(time.Second))

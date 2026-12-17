@@ -34,3 +34,24 @@ func TestBoardViewHitTestingMatchesRendering(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardViewFollowsTurnsOnlyInLivePlay(t *testing.T) {
+	a := App{
+		width: defaultWidth, height: defaultHeight,
+		screen: screenPlay, followTurn: true, boardView: game.Green,
+		session: game.NewSession(game.ModeTeams, game.TimeUntimed()),
+	}
+	if got := a.boardLayout().view; got != game.Red {
+		t.Fatalf("first perspective is %s, want Red", got)
+	}
+	if err := a.session.PlayMove(a.session.Game.LegalMoves()[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.boardLayout().view; got != game.Blue {
+		t.Fatalf("perspective after first move is %s, want Blue", got)
+	}
+	a.screen = screenAnalysis
+	if got := a.boardLayout().view; got != game.Green {
+		t.Fatalf("analysis perspective is %s, want manual Green", got)
+	}
+}
