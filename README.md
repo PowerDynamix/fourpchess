@@ -16,6 +16,20 @@ go run .
 
 Select a mode, choose a time control, assign the four seats, and click **Start Match**. Click **How to Play** or press **F1** in the lobby or during a match for illustrated lessons and a practice move.
 
+## Guides
+
+| Guide | What it covers |
+| --- | --- |
+| [Rules reference](docs/rules.md) | Pawn directions, special moves, FFA scoring and tiebreaks, zombie kings, and Teams results |
+| [Player handbook](docs/player-guide.md) | Solo and hotseat play, controls, premoves, undo, saves, and Analysis |
+| [LAN multiplayer](docs/lan-multiplayer.md) | Hosting, joining, seat assignment, spectators, rematches, and connection problems |
+| [Analysis and puzzles](docs/analysis-and-puzzles.md) | Reviewing games, exploring openings, testing variations, and saving drills |
+| [Replay and save formats](docs/replay-formats.md) | PGN4, JSON, FEN4, review sidecars, and a paste-ready replay |
+| [MCP review server](docs/mcp-review.md) | Running the stdio tools and opening an annotated review in the game |
+| [Build and contribute](docs/contributing.md) | Platform setup, tests, package boundaries, and C++ parity checks |
+| [C++ engine guide](docs/cpp-engine.md) | Using the rules library, playing a timed move, and checking Go parity |
+| [How the AI works](docs/ai-system.md) | Bot search, model training, checkpoint promotion, and game review |
+
 ## Play
 
 - **Free-for-All.** The 14×14 cross board has 160 playable squares. Turns run Red → Blue → Yellow → Green. Captures score 1 for a pawn or promoted piece, 3 for a knight, 5 for a bishop or rook, and 9 for a queen. Checkmate and stalemate award 20 points. Eliminated pieces turn gray and are worth zero. In FFA, a resigned seat's king can continue to move. The score determines the winner.
@@ -54,7 +68,7 @@ Open **LAN / Online** to host on a port or join a host by address. Players can c
 <details>
 <summary>Host and join screens, spectator lobby, and live chat</summary>
 
-![LAN setup with display name, host port, match mode, clock, and join address](docs/screenshots/lan-setup.png)
+![LAN setup with display name, host port, match mode, and join address](docs/screenshots/lan-setup.png)
 
 ![Connected LAN lobby with two humans, two bots, and one spectator](docs/screenshots/lan-lobby.png)
 
