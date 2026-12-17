@@ -123,6 +123,8 @@ MCTS seats expose **Casual**, **Standard**, **Club**, and **Master** search pres
 
 Greedy Capture is shown in the [default lobby](docs/screenshots/lobby.png). The trained option above uses a local checkpoint.
 
+For the search algorithm, model features, training targets, and how Game Review grades moves, see [How the AI works](docs/ai-system.md).
+
 ### Train and evaluate models
 
 Save finished games to `replays/`. Training combines recorded games with MCTS self-play and weights moves from human seats by **3×** by default. Each cycle writes a versioned candidate checkpoint. By default, an arena gate compares the candidate with the incumbent before updating `models/latest.json`.

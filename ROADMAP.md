@@ -2,6 +2,8 @@
 
 This roadmap defines progressive **data-collection and retraining milestones** for improving the pure-Go bots (`MCTSBot`) using a blend of **human-vs-3-AI** replay files in `replays/` and **4-AI self-play** games generated via `cmd/train`.
 
+See [How the AI works](docs/ai-system.md) for the search, training targets, checkpoint gate, and arena scoring.
+
 ---
 
 ## Retraining Milestones
@@ -24,7 +26,7 @@ This roadmap defines progressive **data-collection and retraining milestones** f
 1. Play **5** matches in the desktop UI (`go run .`) against `mcts-tier1` or `greedy` and click **Save .pgn4** (or **Save .json**) once each game finishes.
 2. Train from the Tier 1 baseline:
    ```bash
-   go run ./cmd/train -games 16 -iters 35 -max-plies 180 -replays replays -human-weight 3.0 -epochs 10 -eval-games 8
+   go run ./cmd/train -games 16 -iters 35 -max-plies 180 -replays replays -human-weight 3.0 -epochs 10 -gate-games 8
    ```
 3. Verify against `random` and `greedy`:
    ```bash
@@ -35,7 +37,7 @@ This roadmap defines progressive **data-collection and retraining milestones** f
 1. Add **7** more finished **You vs 3 AI** replays (ideally against `trained-latest` or `mcts-tier1`).
 2. Continue training from your latest checkpoint:
    ```bash
-   go run ./cmd/train -model-in models/latest.json -games 48 -iters 45 -max-plies 220 -replays replays -human-weight 3.0 -epochs 12 -eval-games 8
+   go run ./cmd/train -model-in models/latest.json -games 48 -iters 45 -max-plies 220 -replays replays -human-weight 3.0 -epochs 12 -gate-games 8
    ```
 3. Benchmark against `greedy` and `mcts-tier1`:
    ```bash
@@ -46,7 +48,7 @@ This roadmap defines progressive **data-collection and retraining milestones** f
 1. Add **13** more finished **You vs 3 AI** replays (mix of **FFA** and **Teams (2v2)** if training for both modes).
 2. Train with deeper MCTS search during self-play:
    ```bash
-   go run ./cmd/train -model-in models/latest.json -games 100 -iters 60 -max-plies 240 -replays replays -human-weight 3.0 -epochs 15 -eval-games 12
+   go run ./cmd/train -model-in models/latest.json -games 100 -iters 60 -max-plies 240 -replays replays -human-weight 3.0 -epochs 15 -gate-games 12
    ```
 
 ### Milestone 4 — Mature Checkpoint (`40+` human + `200+` 4-AI games)
@@ -62,7 +64,7 @@ This roadmap defines progressive **data-collection and retraining milestones** f
 ## Replay Hygiene Tips
 - **Finish games before saving:** Games saved mid-game (`[Result "*"]`) are skipped by default (`IncludeIncomplete: false`) because they lack a true win/loss outcome signal.
 - **Mix seats & modes:** Playing mostly as `Red` is fine (features are player-relative), and mixing `mcts-tier1` + `trained-latest` opponents produces cleaner tactical training samples than `random`.
-- **Keep older checkpoints:** `cmd/train` saves timestamped `models/checkpoint_vN_<timestamp>.json` files alongside `models/latest.json` so you can always revert or benchmark regressions with `cmd/arena`.
+- Keep older checkpoints. `cmd/train` saves `models/checkpoint_vN_cN_<timestamp>.json` files alongside `models/latest.json` so you can compare versions with `cmd/arena`.
 
 ## Difficulty Benchmark
 
